@@ -1,4 +1,4 @@
-import { Fault, faultCode, Home } from './files.js'
+import { Fault, faultCode, Home, type Located } from './files.js'
 import {
   advice, identity, isBody, ordered, snapshotStatus, summarize,
   type Client, type Code, type Entry, type Issue, type Level, type Reader, type Snapshot, type Source,
@@ -11,6 +11,8 @@ export class Inventory {
   private readonly sources = new Map<string, Source>()
   private readonly incompleteSkills = new Set<string>()
   private readonly delivered = new Set<string>()
+  private readonly registeredFiles = new Map<string, string>()
+  private readonly verifiedAliases = new WeakSet<Entry>()
 
   constructor(home: string) {
     this.home = new Home(home)
@@ -64,8 +66,20 @@ export class Inventory {
     this.incompleteSkills.add(name ? client + '/' + name : client)
   }
 
+  // Registration is read first. Keep file identities private to this scan.
+  recordBody(e: Entry, file: Located) {
+    const { dev, ino } = file.stat
+    const id = ino > 0 && Number.isSafeInteger(ino) ? dev + '/' + ino : file.path
+    if (e.via === 'library') this.registeredFiles.set(e.name, id)
+    else if (e.declaredName && this.registeredFiles.get(e.declaredName) === id) this.verifiedAliases.add(e)
+  }
+
   deliveredBody(e: Entry, client = e.client) {
-    if (e.sha256 && isBody(e)) this.delivered.add(client + '/' + e.name)
+    if (!e.sha256 || !isBody(e)) return
+    this.delivered.add(client + '/' + e.name)
+    if (e.declaredName && this.verifiedAliases.has(e)) {
+      this.delivered.add(client + '/' + e.declaredName)
+    }
   }
 
   add(entry: Entry) {
@@ -87,9 +101,8 @@ export class Inventory {
   private diagnose(entries: Entry[]) {
     const versions = new Map<string, Map<string, Map<Client, Entry>>>()
     for (const e of entries) {
-      if (!isBody(e)) continue
+      if (!isBody(e) || !e.sha256) continue
       if (e.state === 'readable' || e.state === 'disabled') this.deliveredBody(e)
-      if (!e.sha256) continue
       for (const name of new Set([e.name, e.declaredName ?? e.name])) {
         const group = versions.get(name) ?? new Map<string, Map<Client, Entry>>()
         const clients = group.get(e.sha256) ?? new Map<Client, Entry>()

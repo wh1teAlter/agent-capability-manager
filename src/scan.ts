@@ -19,7 +19,7 @@ export function scan(options: ScanOptions = {}): Snapshot {
   if (options.orca !== undefined && typeof options.orca !== 'boolean') throw new InputError('OPTIONS')
   const home = options.home ?? homedir()
   const inventory = new Inventory(home)
-  const markdown = new Markdown(inventory.home)
+  const markdown = new Markdown(inventory)
   const router = magpie(inventory, markdown)
   const rules = nativeConfigs(inventory)
   const skills = new Skills(inventory, markdown, router, rules)

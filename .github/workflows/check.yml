@@ -11,22 +11,19 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: ['22.24.0', '24.22.3']
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '24'
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check
       - run: pnpm test:pack
       - name: Verify tag and prepare the offline package
-        if: startsWith(github.ref, 'refs/tags/') && matrix.node == '24.22.3'
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           test "$GITHUB_REF_NAME" = "v$(node dist/cli.js --version)"
           mkdir -p "$RUNNER_TEMP/acm"
@@ -34,7 +31,7 @@ jobs:
           cd "$RUNNER_TEMP/acm"
           sha256sum *.tgz > SHA256SUMS
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/') && matrix.node == '24.22.3'
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           name: acm
           path: ${{ runner.temp }}/acm/

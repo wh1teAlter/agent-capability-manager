@@ -111,16 +111,48 @@ export class Home {
   constructor(home: string) {
     try {
       if (!home.trim()) throw new InputError('HOME')
-      this.requested = resolve(home)
-      this.root = realpathSync(this.requested)
+      this.root = realpathSync.native(home)
       if (dirname(this.root) === this.root || !statSync(this.root).isDirectory()) throw new InputError('HOME')
     } catch { throw new InputError('HOME') }
+    // A lexical parent can name a different directory when it follows a link.
+    const alias = resolve(home)
+    this.requested = this.root
+    if (alias !== this.root) {
+      try {
+        if (realpathSync.native(alias) === this.root) this.requested = alias
+      } catch { /* The physical home can exist even when its lexical counterpart does not. */ }
+    }
   }
 
   // A manifest may spell an internal path using ~, an absolute path or a relative path.
   from(value: string, base = ''): string {
     if (/[?#$]/.test(value)) throw new Fault('OUTSIDE')
     return this.localPath(value, base)
+  }
+
+  // Only manifest entries authorize directory probes. Resolve each prefix before
+  // applying its parent step. Selectors and Markdown references stay lexical.
+  manifestPath(value: string, base: string): string {
+    if (value.length > 2048 || /[?#$\p{C}]/u.test(value)) throw new Fault('OUTSIDE')
+    // "../x" and "./../x" both take the parent of the real manifest directory.
+    if (value === '..' || value.startsWith('..' + sep)) value = '.' + sep + value
+    for (;;) {
+      const parent = value.indexOf(sep + '..' + sep)
+      const end = parent >= 0 ? parent : value.endsWith(sep + '..') ? value.length - 3 : -1
+      if (end < 0) return this.from(value, base)
+      try {
+        const dir = this.locate(this.from(value.slice(0, end), base))
+        if (!dir.stat.isDirectory()) throw new Fault('UNREADABLE')
+        base = dir.relative
+      } catch (error) {
+        // Check the unseen suffix before a failed lookup can expose its name.
+        if (faultCode(error) === 'LIMIT') throw error
+        const target = this.from(value, base)
+        if (target.split(sep)[0]?.toLowerCase() === '.orca') throw new Fault('OUTSIDE')
+        throw error
+      }
+      value = value.slice(end + 1)
+    }
   }
 
   private localPath(value: string, base = ''): string {
@@ -155,29 +187,45 @@ export class Home {
     let stat: Stats | undefined
     while (todo.length) {
       const { part, target } = todo.shift()!
+      if (part === '..' && cursor === this.root) throw new Fault('OUTSIDE')
       cursor = join(cursor, part)
+      if (hops) {
+        const walked = relative(this.root, cursor).split(sep).join('/')
+        if (privatePart.test(part) || privateTree.test(walked)
+            || (typeof policy !== 'function' && /^\.orca(?:\/|$)/i.test(walked))
+            || (policy === 'command' && (privateCommandPart.test(part) || privateName.test(part)))) {
+          throw new Fault('OUTSIDE')
+        }
+      }
       try { stat = lstatSync(cursor) } catch (error) {
         if (target && faultCode(error) === 'ABSENT') throw new Fault('BROKEN_LINK')
         throw error
       }
       if (stat.isSymbolicLink()) {
         if (++hops > 32) throw new Fault('LOOP')
-        const next = resolve(dirname(cursor), readlinkSync(cursor))
-        const dest = typeOnly ? this.localPath(next) : this.from(next)
-        if (!dest) throw new Fault('OUTSIDE')
-        const targetPath = join(dest, ...todo.map(p => p.part))
-        if (privateTree.test(targetPath.split(sep).join('/'))) throw new Fault('OUTSIDE')
-        // Check the entire intended command path before descending into each link.
-        // An ancestor, e.g. .claude itself, may be a link to a dotfiles directory.
-        if (policy === 'command') {
-          if (!commandSource(targetPath)) throw new Fault('OUTSIDE')
-        } else if (policy ? !policy(dest) : dest.split(sep)[0]?.toLowerCase() === '.orca') throw new Fault('OUTSIDE')
-        todo = [...dest.split(sep).map(part => ({ part, target: true })), ...todo]
-        cursor = this.root
-      }
+        let raw = readlinkSync(cursor)
+        if (!raw || raw.length > 2048 || /\p{C}/u.test(raw) || (!typeOnly && /[?#$]/.test(raw))) throw new Fault('OUTSIDE')
+        cursor = dirname(cursor)
+        if (isAbsolute(raw)) {
+          const prefix = [this.root, this.requested].find(root => raw.startsWith(root + sep))
+          if (!prefix) throw new Fault('OUTSIDE')
+          cursor = this.root
+          raw = raw.slice(prefix.length + 1)
+        }
+        // A policy can reject a destination before we probe it. Never use its
+        // normalized spelling for traversal: a link in "dir/.." changes the parent.
+        if (policy) {
+          const dest = relative(this.root, join(cursor, raw))
+          const allowed = policy === 'command' ? commandSource(join(dest, ...todo.map(p => p.part))) : policy(dest)
+          if (!allowed) throw new Fault('OUTSIDE')
+        }
+        todo = [...raw.split(sep).map(part => ({ part, target: true })), ...todo]
+      } else if (todo.length && !stat.isDirectory()) throw new Fault('UNREADABLE')
     }
-    if (!stat) throw new Fault('OUTSIDE')
-    return { path: cursor, relative: relative(this.root, cursor), stat, linked: hops > 0 }
+    const resolved = relative(this.root, cursor)
+    if (!stat || !resolved) throw new Fault('OUTSIDE')
+    if (hops && policy && !(policy === 'command' ? commandSource(resolved) : policy(resolved))) throw new Fault('OUTSIDE')
+    return { path: cursor, relative: resolved, stat, linked: hops > 0 }
   }
 
   // Only command collections admit ordinary Markdown files. Apply the same rule

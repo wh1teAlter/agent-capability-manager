@@ -1,50 +1,62 @@
 # Agent Capability Manager
 
-ACM 是一个只读的本地命令行工具。它能回答三个常见问题。
+**在本机检查 AI 客户端的技能和 MCP 配置。** 只用 Codex、Claude Code 或 Antigravity 中的任意一个，就能使用 ACM。无需安装 Magpie、Agent Squad 或 Orca。
 
-- 我在 Magpie 里添加的技能，哪些客户端能读到？
+- 我新加的技能，在各客户端的用户目录里能读到正文吗？
 - 同名技能是否指向不同版本？哪些链接和入口已经失效？
 - 调整配置后，Claude Code、Codex 或 Antigravity 各自发生了什么变化？
 
-ACM 读取本机文件，检查 Skill、MCP 声明和 Orca 的 Bot 与岗位技能入口。它可以独立使用，电脑上只装一个客户端也能运行。扫描期间不会调用模型、启动 MCP、执行技能、修改客户端或上传数据。
+ACM 是只读命令行工具。它直接检查客户端的用户级文件，能发现断链、缺少正文和同名内容冲突。扫描期间不会调用模型、启动 MCP、执行技能、修改配置或上传数据。文件可读不代表模型选用了它。
 
 ## 快速开始
 
-需要 Node.js 22 或更新版本。优先从 [GitHub Releases](https://github.com/wh1teAlter/agent-capability-manager/releases) 选择对应版本的 tgz 和 `SHA256SUMS`。如果还没有发布附件，使用下方的源码方式。安装包已包含运行依赖，支持离线安装。
+需要 Node.js 24 或更新版本。从 [GitHub Releases](https://github.com/wh1teAlter/agent-capability-manager/releases) 下载同一版本的 tgz 和 `SHA256SUMS`。安装包已包含运行依赖，支持离线安装。
 
 在下载目录运行以下命令。示例使用独立的安装目录，无需管理员权限。
 
 ```sh
-prefix="$HOME/.local/acm/1.1.0"
+prefix="$HOME/.local/acm/2.0.0"
 shasum -a 256 -c SHA256SUMS &&
-  npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund ./agent-capability-manager-1.1.0.tgz &&
+  npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund ./agent-capability-manager-2.0.0.tgz &&
   export PATH="$prefix/node_modules/.bin:$PATH"
 acm --version
 acm scan
 acm doctor
 ```
 
-`PATH` 只在当前终端生效。也可直接运行 `"$prefix/node_modules/.bin/acm"`。`doctor` 有诊断时返回 1，请阅读具体条目。
+`PATH` 只在当前终端生效。也可直接运行 `"$prefix/node_modules/.bin/acm"`。`doctor` 有诊断时返回 1，请阅读具体条目。想核对哪些默认位置没有找到文件，可用 `acm doctor --client codex` 或查看完整报告。
 
 ## 跟踪一次能力变化
 
-在自己的私有工作目录里保存一份快照，再用日常管理工具调整一项技能。示例使用还不存在的文件名。
+以 Codex 为例。在私有工作目录里保存一份快照，再用平时的方式新增或修改一项个人技能，例如编辑 `~/.codex/skills/outline/SKILL.md`。快照和报告请使用还不存在的文件名。
 
 ```sh
 acm scan --save before.json
 ```
 
-完成调整后，检查 Claude Code 收到了什么，再核对 Magpie 的登记。
+完成调整后，检查变化、技能正文入口和 MCP 声明。按下表替换命令中 `--client` 的参数。
+
+| 客户端 | `--client` 参数 | 个人技能目录示例 |
+|---|---|---|
+| Codex | `codex` | `~/.codex/skills/` |
+| Claude Code | `claude` | `~/.claude/skills/` |
+| Antigravity | `antigravity` | `~/.gemini/config/skills/` |
 
 ```sh
-acm diff before.json --client claude
-acm diff before.json --client magpie
-acm list --client claude --kind skill
-acm doctor --client claude
+acm diff before.json --client codex
+acm list --client codex --kind skill
+acm list --client codex --kind mcp
+acm doctor --client codex
 acm report -o inventory.html
 ```
 
-一项分发可能同时包含库登记、路由正文和快捷入口。`--client claude` 只比较归属 Claude 的条目、来源和诊断。Magpie 的登记仍归 `magpie`。如需比较两次历史记录，运行 `acm diff before.json after.json --client codex --json`。
+`diff` 发现变化时返回 1。要横向核对同名技能的路径和指纹，用 `acm list --kind skill --name outline`。比较两次历史记录可用 `acm diff before.json after.json --client codex --json`。
+
+## 可选来源
+
+- 使用 **Magpie** 时，ACM 还能核对库登记、分发目标、路由索引和快捷入口。`acm diff before.json --client magpie` 看登记变化，`--client codex` 看客户端变化。没有库清单时，仍可检查本地文件，无法推断哪些技能原本应该分发。
+- 使用 **Orca** 时，可以核对 Bot 名册和岗位技能入口。可用 `--no-orca` 跳过。
+- **Agent Squad** 生成的个人技能安装到受支持的目录后，按普通技能检查。ACM 不读取团队源清单，也不参与团队运行。
 
 ## 五个命令
 
@@ -52,17 +64,17 @@ acm report -o inventory.html
 |---|---|
 | `acm scan` | 看汇总。用 `--save file` 保存 JSON 快照 |
 | `acm list` | 查入口、路径和指纹。支持 `--client`、`--kind`、`--via`、`--state`、`--name`、`--bot` |
-| `acm diff before.json [after.json]` | 对比两份快照。省略第二份时与当前目录扫描比较。可按 `--client` 筛选 |
+| `acm diff before.json [after.json]` | 对比两份快照。省略第二份时默认与当前用户家目录的扫描结果比较。若样本在当前目录，使用 `acm diff before.json --home .` |
 | `acm doctor` | 诊断断链、缺失、重复、内容冲突和读取失败，给出检查建议 |
 | `acm report` | 生成离线 HTML。用 `-o file` 新建文件，也可输出文本或 JSON |
 
 - `--client` 支持 `claude`、`codex`、`antigravity`、`magpie` 和 `orca`。`--no-orca` 跳过本机 Bot 名册。
-- `--home dir` 把扫描限定在指定家目录。`list`、`doctor`、`report` 支持 `--snapshot file` 只读旧快照，不能与 `--home` 同用。
+- `--home dir` 把扫描限定在指定家目录。`list`、`doctor`、`report` 支持 `--snapshot file` 只读旧快照。只读快照或比较两份历史快照时，不能使用 `--home` 或 `--no-orca`。与现状比较时，它们只影响新扫描，旧快照里的 Bot 名称仍可能出现在差异中。
 - `--json` 用于自动化。退出码 0 表示成功，1 表示有变化或诊断，2 表示用法、输入输出或采集失败，3 表示部分来源失败。筛选只缩小差异范围，采集失败仍优先报告。
 
 ## 怎样理解结果
 
-**登记、配置和可以读取是三种证据。** 可读技能统计按客户端和名称去重。索引指向的正文与快捷入口分别计算。MCP 配置存在不能证明服务在线、账号已授权或岗位实际调用过它。`runtimeVerified` 始终是 `false`。
+**登记、配置和可以读取是三种证据。** 可读技能统计按客户端和入口名去重。同一文件的两个不同名称会保留为两项，可用 `resolved` 核实来源。索引指向的正文与快捷入口分别计算。MCP 配置存在不能证明服务在线、账号已授权或岗位实际调用过它。`runtimeVerified` 始终是 `false`。
 
 - 范围是用户级已知入口和清单明确引用的来源。Orca 只核实名册及岗位技能文件是否存在、非空。当前不盘点各应用的自定义 Agent 定义，也不完整复现项目、插件或运行时优先级。
 - 正文指纹只覆盖 `SKILL.md` 自身。附件、引用关系或同类 MCP 地址发生变化时，快照可能相同。
@@ -75,12 +87,12 @@ acm report -o inventory.html
 把新版装进新的版本目录，运行 `--version` 和 `scan` 后再切换 PATH。需要回退时重新使用旧目录。只在专用前缀卸载对应版本，保留自行保存的快照和报告。
 
 ```sh
-npm uninstall --prefix "$HOME/.local/acm/1.1.0" --offline --ignore-scripts --no-audit --no-fund agent-capability-manager
+npm uninstall --prefix "$HOME/.local/acm/2.0.0" --offline --ignore-scripts --no-audit --no-fund agent-capability-manager
 ```
 
 ## 从源码运行
 
-开发建议使用 Node.js 24 和 pnpm 12.11.2。首次安装按锁文件获取开发依赖。
+开发和 CI 使用 Node.js 24 和 pnpm 12.11.2。建议使用最新的 24.x 补丁版本。首次安装按锁文件获取开发依赖。
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts

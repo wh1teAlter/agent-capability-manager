@@ -24,7 +24,7 @@ const cli = new Command()
   .version(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, '-V, --version', '显示版本')
   .description('Agent Capability Manager · 只读盘点本地技能、MCP 配置和 Orca Bot')
   .option('--home <dir>', '仅扫描指定家目录内的文件和本地 Bot 名册')
-  .option('--no-orca', '跳过 Orca 本地名册与岗位技能入口')
+  .option('--no-orca', '仅在本次扫描时跳过本地 Bot 名册，不过滤旧快照')
   .option('-j, --json', '仅输出版本化 JSON，等同 --format json')
   .addOption(new Option('--format <type>', '输出格式，html 仅用于 report').choices(['text', 'json', 'html']))
   .helpOption('-h, --help', '显示帮助')
@@ -34,8 +34,8 @@ const cli = new Command()
   .addHelpText('after', `
 快速开始
   acm scan
-  acm scan --json > before.json
-  acm list --client codex --kind skill --via route
+  acm scan --save before.json
+  acm list --client codex --kind skill
   acm doctor --json
   acm diff before.json
   acm report --snapshot before.json -o inventory.html
@@ -54,7 +54,7 @@ const messages = {
 function options(command: Command): Options {
   const o = command.optsWithGlobals<Options>()
   if ((o.json && o.format && o.format !== 'json') || (o.format === 'html' && command.name() !== 'report')
-      || (o.snapshot !== undefined && o.home !== undefined)) throw new InputError('OPTIONS')
+      || (o.snapshot !== undefined && (o.home !== undefined || o.orca === false))) throw new InputError('OPTIONS')
   return o
 }
 
@@ -97,7 +97,7 @@ function help(examples: string[]) {
 cli.command('scan').description('扫描来源，显示去重统计或生成可比较的快照')
   .option('-o, --output <file>', '新建 JSON 快照，拒绝覆盖')
   .option('--save <file>', '同 --output')
-  .addHelpText('after', help(['acm scan --save before.json', 'acm scan --home ./sample --json > offline.json']))
+  .addHelpText('after', help(['acm scan --save before.json', 'acm scan --home ./sample --save offline.json']))
   .action((_opts, command: Command) => {
     const o = options(command)
     if (o.save !== undefined && o.output !== undefined) throw new InputError('OPTIONS')
@@ -114,7 +114,7 @@ filters(snapshotCommand('list', '列出入口、状态、位置和指纹'))
   .addOption(new Option('--state <state>', '按证据状态筛选').choices([...states]))
   .option('--bot <name>', '按 Bot 名称精确筛选')
   .addHelpText('after', help([
-    'acm list --client antigravity --via route', 'acm list --snapshot before.json --kind mcp --json',
+    'acm list --client antigravity --kind skill', 'acm list --snapshot before.json --kind mcp --json',
     'acm list --client orca --bot "Demo Bot"',
   ]))
   .action((_opts, command: Command) => {
@@ -131,7 +131,7 @@ cli.command('diff <before> [after]').description('比较两份快照，省略 af
   ]))
   .action((before: string, after: string | undefined, _opts, command: Command) => {
     const o = options(command)
-    if (after !== undefined && o.home !== undefined) throw new InputError('OPTIONS')
+    if (after !== undefined && (o.home !== undefined || o.orca === false)) throw new InputError('OPTIONS')
     const result = diff(loadSnapshot(before), after === undefined ? current(o) : loadSnapshot(after), o)
     emit(o, result, () => diffText(result, o.client))
     code(result.status, result.changed)
@@ -142,14 +142,14 @@ filters(snapshotCommand('doctor', '检查断链、缺失、内容冲突和读取
   .action((_opts, command: Command) => {
     const o = options(command)
     const result = doctor(current(o), o)
-    emit(o, result, () => doctorText(result))
+    emit(o, result, () => doctorText(result, !!o.client))
     code(result.status, result.count > 0)
   })
 
 snapshotCommand('report', '生成自包含离线 HTML，默认输出到 stdout')
   .option('-o, --output <file>', '仅新建指定文件，拒绝覆盖')
   .addHelpText('after', help([
-    'acm report -o inventory.html', 'acm report --snapshot before.json > before.html',
+    'acm report -o inventory.html', 'acm report --snapshot before.json -o before.html',
     'acm report --home ./sample --format text',
   ]))
   .action((_opts, command: Command) => {
@@ -157,7 +157,7 @@ snapshotCommand('report', '生成自包含离线 HTML，默认输出到 stdout')
     const snapshot: Snapshot = current(o)
     const format = o.json ? 'json' : o.format ?? 'html'
     const content = format === 'json' ? JSON.stringify(snapshot)
-      : format === 'text' ? summaryText(snapshot) + '\n\n' + doctorText(doctor(snapshot))
+      : format === 'text' ? summaryText(snapshot) + '\n\n' + doctorText(doctor(snapshot), true)
         + '\n\n' + listText(list(snapshot)) : report(snapshot)
     if (o.output !== undefined) save(o.output, content)
     else process.stdout.write(content + '\n')

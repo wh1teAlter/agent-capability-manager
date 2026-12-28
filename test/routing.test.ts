@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { unlinkSync } from 'node:fs'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { diff, doctor, list, report, scan } from '../src/index.js'
 import { library, link, markdown, populate, put, temp } from './fixture.js'
@@ -10,6 +11,32 @@ afterEach(() => dir.clean())
 
 const router = '.claude/skills/magpie-skills'
 const suffix = '.skills/one/SKILL.md'
+
+test('a verified custom router keeps working after removing only the optional library', () => {
+  const config = '.config/magpie/library.json'
+  const real = '.config/magpie/skill-router/codex'
+  const ref = '~/.codex/skills/team-tools/.skills/outline/SKILL.md'
+  const src = real + '/.skills/outline/SKILL.md'
+  put(home, config, { skillRouterName: 'team-tools', skillRouter: true })
+  put(home, src, markdown('outline'))
+  put(home, real + '/SKILL.md', markdown('team-tools', ref))
+  put(home, real + '-slash/outline/SKILL.md', 'Read ' + ref)
+  link(home, '.codex/skills/team-tools', real)
+  link(home, '.codex/skills/outline', real + '-slash/outline')
+  const before = scan({ home })
+  expect(before.issues).toEqual([])
+  unlinkSync(join(home, config))
+  const local = scan({ home })
+  expect(local.issues).toEqual([])
+  expect(diff(before, local, { client: 'codex' }).changed).toBe(false)
+  expect(diff(before, local, { client: 'magpie' }).changed).toBe(true)
+  put(home, real + '-slash/outline/SKILL.md', 'Read ~/' + src)
+  const physical = scan({ home })
+  expect(physical.issues).toEqual([])
+  expect(list(physical, { via: 'shortcut' }).entries).toMatchObject([{ state: 'readable', router: 'team-tools' }])
+  unlinkSync(join(home, src))
+  expect(doctor(scan({ home }), { client: 'codex' }).issues.map(i => i.code)).toContain('MISSING_ROUTE')
+})
 
 function routes() {
   put(home, '.config/magpie/library.json', { skills: [{ name: 'one', agents: ['claude', 'agy'] }] })

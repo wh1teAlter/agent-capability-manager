@@ -1,4 +1,4 @@
-import { basename, dirname } from 'node:path'
+import { basename, dirname, sep } from 'node:path'
 import { arrayOf, parseConfig } from './config.js'
 import { Fault, faultCode, label, record, safeName } from './files.js'
 import { Inventory } from './inventory.js'
@@ -66,14 +66,22 @@ export function antigravity(inv: Inventory, skills: Skills) {
               return label(address + (i < 0 ? '' : '.include_only.' + (i + 1)))
             }
             rules = [rule, ...base]
-            const item = inv.home.from(row.path, baseDir)
+            // A missing intermediate folder must not turn a named file into a failed collection.
+            if (key === 'entries' && row.path.length <= 2048 && basename(row.path) === 'SKILL.md') {
+              const name = row.path.split(sep).filter(part => part && part !== '.').at(-2)
+              if (safeName(name)) {
+                if (!selected(name, rules)) continue
+                single = name
+              }
+            }
+            const item = inv.home.manifestPath(row.path, baseDir)
             if (key === 'inherits') {
               if (basename(item) !== 'skills.json') throw new Fault('OUTSIDE')
               if (rule.only) rule.matched = new Set()
               visit(item, [...parents, target], rules, trace + (index + 1) + '.')
             } else {
-              // A file identifies its skill even if lookup fails. A directory may be a collection.
-              if (basename(item) === 'SKILL.md') {
+              // A relative name such as ../SKILL.md needs the resolved parent.
+              if (!single && basename(item) === 'SKILL.md') {
                 const name = basename(dirname(item))
                 if (!safeName(name)) throw new Fault('BAD_NAME')
                 if (!selected(name, rules)) continue

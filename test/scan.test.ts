@@ -10,6 +10,31 @@ beforeEach(() => { dir = temp(); home = dir.home })
 afterEach(() => dir.clean())
 
 describe('offline discovery', () => {
+  test('requires a closed skill header within 32 KiB without discarding plain text', () => {
+    const file = '.codex/skills/outline/SKILL.md'
+    for (const partial of ['---', '---\n', '---\r\nname: outline\r\n', '---\nname: outline\n']) {
+      put(home, file, partial)
+      const s = scan({ home })
+      expect(s.issues.map(i => i.code)).toEqual(['BAD_BODY'])
+      expect(s.entries[0]?.state).toBe('invalid')
+      expect(s.summary.clients.codex.readable).toBe(0)
+    }
+    for (const offset of [-1, 0, 1]) {
+      const start = '---\nname: outline\ndescription: 中文'
+      const end = '\n---'
+      const header = start + 'a'.repeat(32768 + offset - Buffer.byteLength(start + end)) + end
+      put(home, file, header + '\nReadable body')
+      expect(scan({ home }).summary.clients.codex.readable).toBe(offset > 0 ? 0 : 1)
+    }
+    put(home, file, 'Plain instructions')
+    put(home, '.claude/skills/magpie-skills/SKILL.md', markdown('magpie-skills', '.skills/note/SKILL.md'))
+    put(home, '.claude/skills/magpie-skills/.skills/note/SKILL.md', '---\nname: note')
+    const s = scan({ home })
+    expect(s.summary.clients.codex.readable).toBe(1)
+    expect(s.summary.clients.claude.routed).toBe(0)
+    expect(list(s, { via: 'route' }).entries[0]?.state).toBe('invalid')
+  })
+
   test('a missing client is absent and an explicit home cannot include host tools', () => {
     const s = scan({ home, orca: true })
     expect(s.status).toBe('empty')

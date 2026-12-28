@@ -11,7 +11,7 @@ export default defineConfig({
   entry: ['src/cli.ts', 'src/index.ts'],
   format: 'esm',
   platform: 'node',
-  target: 'node22',
+  target: 'node24',
   fixedExtension: false,
   dts: true,
   clean: true,

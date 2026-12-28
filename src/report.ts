@@ -49,16 +49,16 @@ function entryRow(e: Entry) {
 /** Self-contained static HTML. Untrusted values are never interpolated into CSS, attributes or URLs. */
 export function report(input: Snapshot): string {
   const snapshot = validateSnapshot(input)
-  const { registry, clients: summary, warnings, errors } = snapshot.summary
+  const { clients: summary, warnings, errors } = snapshot.summary
   const orca = orcaCoverage(snapshot)
-  const unavailable = registryCoverage(snapshot)
+  const registry = registryCoverage(snapshot)
   const cards = [
-    ['Magpie 登记技能', unavailable ?? registry.skills], ['登记 MCP 后端', unavailable ?? registry.backends],
-    ['Orca Bot', orca.value], ['警告 / 错误', warnings + ' / ' + errors],
+    ...readers.map(id => [titles[id] + ' 可读技能', summary[id].readable]),
+    ['警告 / 错误', warnings + ' / ' + errors],
   ]
   const matrix = readers.map(id => {
     const n = summary[id]
-    return `<tr><td>${titles[id]}</td><td>${unavailable ? '—' : registry.targets[id]}</td><td><b>${n.readable}</b></td>
+    return `<tr><td>${titles[id]}</td><td><b>${n.readable}</b></td>
       <td>${n.direct}</td><td>${n.routed}</td><td>${n.shortcuts}</td><td>${n.commands}</td><td>${n.mcp}</td></tr>`
   })
   const findings = snapshot.issues.map(i => `<tr><td>${pill(i.level, true)}<small>${esc(i.code)}</small></td>
@@ -83,9 +83,10 @@ export function report(input: Snapshot): string {
 <nav aria-label="报告分区"><a href="#coverage">客户端</a><a href="#issues">诊断</a><a href="#inventory">证据</a><a href="#sources">采集范围</a></nav></header>
 <div class="metrics">${cards.map(([key, value]) => `<article>${key}<b>${value}</b></article>`).join('')}</div>
 <section id="coverage"><h2>本机静态盘点</h2>
-<div class="box">${table(['客户端', '登记目标', '可读技能', '其他可读', '经索引可读', '快捷入口', '独立命令', 'MCP 配置'], matrix, true)}</div>
+<div class="box">${table(['客户端', '可读技能', '其他可读', '经索引可读', '快捷入口', '独立命令', 'MCP 配置'], matrix, true)}</div>
 <p>${esc(readingNotes(snapshot).join(''))}</p>
-<p>Magpie 登记目标保留本机停用项。其他可读包括直连、共享、系统目录及清单直引。快捷入口另核对包装自身和目标文件。</p>
+<p>其他可读包括直连、共享、系统目录及清单直引。快捷入口另核对包装自身和目标文件。</p>
+${registry ? '<p>' + esc(registry) + '</p>' : ''}
 <div class="box note"><strong>Orca 本机证据</strong><p>${esc(orca.detail)}</p></div></section>
 <section id="issues"><h2>诊断</h2>${findings.length ? '<div class="box">' + table(['等级 / 编码', '客户端 / 条目', '建议与位置'], findings) + '</div>'
     : '<div class="box note">已检查的来源未发现异常。请同时核对采集范围。</div>'}</section>
@@ -93,6 +94,7 @@ export function report(input: Snapshot): string {
 <p>展开查看入口、位置及正文指纹。快捷入口只记录包装文件指纹，登记和配置不代表已运行。</p>
 ${groups.join('') || '<p>当前没有可列出的条目。</p>'}</section>
 <section id="sources"><h2>采集范围</h2><p>read 已读 · absent 未发现 · disabled 已跳过 · unverified 未核实 · failed 读取失败</p>
+${registry ? '' : '<p>Magpie 为可选来源。未发现清单时，仅按客户端的实际入口核对技能和配置。</p>'}
 <div class="box">${table(['客户端', '采集状态', '清单或目录'], sources)}</div></section>
 <footer>ACM · 快照格式 v1 · 离线报告。名称、路径与指纹也可能属于私有信息，请妥善保管。</footer>
 </main></body></html>`

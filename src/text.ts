@@ -42,8 +42,17 @@ export function orcaCoverage(snapshot: Snapshot) {
 }
 
 export function registryCoverage(snapshot: Snapshot) {
-  const state = snapshot.sources.find(s => s.client === 'magpie')?.status
-  return state === 'read' ? undefined : state === 'failed' ? '读取失败' : '未发现清单'
+  const source = snapshot.sources.find(s => s.client === 'magpie')
+  if (source?.status === 'failed') return 'Magpie 清单读取失败，登记目标未知。'
+  if (source?.status !== 'read') return
+  const incomplete = snapshot.issues.some(i => i.client === 'magpie' && i.location === source.location
+    && (i.level === 'error' || i.code === 'DUPLICATE'))
+  const { skills, backends, targets } = snapshot.summary.registry
+  const off = snapshot.entries.filter(e => e.via === 'library' && e.offHere).length
+  const counts = readers.map(id => titles[id] + ' ' + targets[id]).join(' · ')
+  const title = incomplete ? 'Magpie 登记信息不完整，仅显示已识别项。' : 'Magpie 登记'
+  return `${title}  ${skills} 项技能 · ${backends} 个 MCP 后端。技能登记目标  ${counts}。`
+    + (off ? `其中 ${off} 项技能在本机停用，仍保留登记目标。` : '')
 }
 
 export function readingNotes(snapshot: Snapshot) {
@@ -57,28 +66,27 @@ export function readingNotes(snapshot: Snapshot) {
   return [
     ...origins,
     '可读技能按客户端和名称去重。“其他可读”和“经索引可读”可能重叠。',
-    '“经索引可读”仅表示 ACM 读到了索引列出的正文。未验证 Magpie 原生路由支持或模型调用。',
+    '“经索引可读”仅表示 ACM 读到了索引列出的正文。未验证客户端路由支持或模型调用。',
     'MCP 只统计已启用的原生配置，未连接服务。',
   ]
 }
 
 export function summaryText(snapshot: Snapshot) {
-  const { registry: r, clients, warnings, errors } = snapshot.summary
-  const unavailable = registryCoverage(snapshot)
-  const offHere = snapshot.entries.filter(e => e.via === 'library' && e.offHere).length
+  const { clients, warnings, errors } = snapshot.summary
+  const registry = registryCoverage(snapshot)
   return [
     `ACM · 本机静态盘点  |  ${statusText[snapshot.status]}，未验证运行  |  ${errors} 错误 · ${warnings} 警告`,
-    unavailable ? 'Magpie  ' + unavailable : `Magpie 登记  ${r.skills} 项技能 · ${r.backends} 个 MCP 后端`, '',
-    ...(offHere ? [`本机停用 ${offHere} 项技能，仍保留登记目标。`] : []),
-    '客户端         登记目标  可读技能  其他可读  经索引可读  快捷入口  独立命令  MCP 配置',
+    '客户端         可读技能  其他可读  经索引可读  快捷入口  独立命令  MCP 配置',
     ...readers.map(id => {
       const c = clients[id]
-      const numbers = [unavailable ? '—' : r.targets[id], c.readable, c.direct, c.routed, c.shortcuts, c.commands, c.mcp]
-      return titles[id].padEnd(13) + numbers.map((n, i) => String(n).padStart(i === 3 ? 12 : 10)).join('')
+      const numbers = [c.readable, c.direct, c.routed, c.shortcuts, c.commands, c.mcp]
+      return titles[id].padEnd(13) + numbers.map((n, i) => String(n).padStart(i === 2 ? 12 : 10)).join('')
     }), '',
     ...readingNotes(snapshot),
-    'Orca  ' + orcaCoverage(snapshot).detail,
-    ...snapshot.sources.filter(s => s.status !== 'read' || s.settings)
+    ...(registry ? [registry] : []),
+    ...(snapshot.sources.some(s => s.client === 'orca' && s.status !== 'absent' && s.status !== 'unverified')
+      ? ['Orca  ' + orcaCoverage(snapshot).detail] : []),
+    ...snapshot.sources.filter(s => s.status === 'failed' || s.settings)
       .map(s => `  ${sourceText(s)}  ${titles[s.client]}  ${s.location}`),
     ...(errors || warnings ? ['运行 acm doctor 查看诊断和来源。'] : []),
   ].join('\n')
@@ -120,15 +128,17 @@ export function listText(data: ReturnType<typeof list>) {
 }
 
 function permissionNote(sources: readonly Source[]) {
-  return sources.some(s => s.location === 'orca/tools' && s.status === 'unverified') ? [permissions] : []
+  const rosterAbsent = sources.some(s => s.location === '~/' + botRoot && s.status === 'absent')
+  return !rosterAbsent && sources.some(s => s.location === 'orca/tools' && s.status === 'unverified') ? [permissions] : []
 }
 
-export function doctorText(data: ReturnType<typeof doctor>) {
+export function doctorText(data: ReturnType<typeof doctor>, showSources = false) {
   return [
     `${statusText[data.status]} · ${data.count} 条诊断 · 未验证运行`,
     ...permissionNote(data.sources),
     ...data.issues.map(explain),
-    ...data.sources.filter(s => s.status !== 'read').map(s => `${s.status}  ${s.client}  ${s.location}`),
+    ...data.sources.filter(s => showSources ? s.status !== 'read' : s.status === 'failed')
+      .map(s => `${s.status}  ${s.client}  ${s.location}`),
   ].join('\n')
 }
 

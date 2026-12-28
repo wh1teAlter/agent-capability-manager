@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { mkdirSync, unlinkSync } from 'node:fs'
+import { linkSync, mkdirSync, unlinkSync } from 'node:fs'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { diff, doctor, list, parseSnapshot, report, scan } from '../src/index.js'
 import { library, link, markdown, put, temp } from './fixture.js'
@@ -44,6 +44,38 @@ test('local suspension retains registration and independent files, and both swit
   expect(list(invalid, { via: 'library' }).entries[0]?.state).toBe('invalid')
 })
 
+test('a declared alias must resolve to the registered body before it counts as delivered', () => {
+  store('draft')
+  put(home, config, { skills: [{ name: 'draft', agents: ['codex'] }] })
+  const alias = '.codex/skills/local-draft'
+  put(home, 'other/draft/SKILL.md', markdown('draft'))
+  link(home, alias, 'other/draft')
+  expect(doctor(scan({ home })).issues.map(i => i.code)).toEqual(['UNDELIVERED'])
+  unlinkSync(join(home, alias))
+  link(home, alias, library + '/draft')
+  const good = scan({ home })
+  expect(good.issues).toEqual([])
+  expect(list(good, { client: 'codex', name: 'draft' }).entries).toMatchObject([{ name: 'local-draft', declaredName: 'draft' }])
+  link(home, '.codex/skills/draft', library + '/draft')
+  const aliases = scan({ home })
+  expect(aliases.summary.clients.codex.readable).toBe(2)
+  expect(parseSnapshot(JSON.stringify(aliases))).toEqual(aliases)
+  put(home, library + '/draft/SKILL.md', markdown('another-name'))
+  unlinkSync(join(home, '.codex/skills/draft'))
+  expect(doctor(scan({ home })).issues.map(i => i.code)).toEqual(['UNDELIVERED'])
+})
+
+test('a hard-linked alias proves delivery, an identical copy does not', () => {
+  store('draft')
+  put(home, config, { skills: [draft] })
+  mkdirSync(join(home, '.codex/skills/local-draft'), { recursive: true })
+  linkSync(join(home, library, 'draft/SKILL.md'), join(home, '.codex/skills/local-draft/SKILL.md'))
+  put(home, '.claude/skills/local-draft/SKILL.md', markdown('draft'))
+  const s = scan({ home })
+  expect(s.issues).toMatchObject([{ client: 'claude', name: 'draft', code: 'UNDELIVERED' }])
+  expect(parseSnapshot(JSON.stringify(s))).toEqual(s)
+})
+
 test('only the two top-level Magpie collections normalize null, omitted and empty', () => {
   store('draft')
   const read = (value: unknown) => { put(home, config, value); return scan({ home }) }
@@ -59,6 +91,21 @@ test('only the two top-level Magpie collections normalize null, omitted and empt
     expect(s.issues.map(i => i.code)).toContain('BAD_CONFIG')
     expect(s.status).toBe('partial')
   }
+})
+
+test('an Antigravity shortcut inherits the same verified alias evidence as its Codex source', () => {
+  store('draft')
+  put(home, config, { skills: [{ name: 'draft', agents: ['codex', 'agy'] }] })
+  const index = '.codex/skills/magpie-skills'
+  const alias = index + '/.skills/local-draft'
+  const ref = '~/' + alias + '/SKILL.md'
+  link(home, alias, library + '/draft')
+  put(home, index + '/SKILL.md', markdown('magpie-skills', ref))
+  put(home, '.codex/skills/local-draft/SKILL.md', 'Read ' + ref)
+  put(home, '.gemini/config/skills.json', { entries: [{ path: '~/.codex/skills', include_only: ['local-draft'] }] })
+  const s = scan({ home })
+  expect(s.summary.clients.antigravity).toMatchObject({ shortcuts: 1, readable: 0 })
+  expect(doctor(s).issues).toEqual([])
 })
 
 test('unrelated failures do not erase undelivered findings, including a native MCP with the same name', () => {

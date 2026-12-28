@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import { mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { doctor, list, parseSnapshot, report, scan } from '../src/index.js'
+import { diff, doctor, list, parseSnapshot, report, scan } from '../src/index.js'
 import { link, markdown, marker, put, temp } from './fixture.js'
 
 const calls = vi.hoisted(() => ({ files: [] as string[], directories: [] as string[], probes: [] as string[] }))
@@ -33,6 +34,77 @@ beforeEach(() => {
   for (const log of Object.values(calls)) log.length = 0
 })
 afterEach(() => dir.clean())
+
+test('resolves a directory link before a parent step and detects only actual body changes', () => {
+  mkdirSync(join(home, 'catalog/skills'), { recursive: true })
+  mkdirSync(join(home, '.codex/skills'), { recursive: true })
+  link(home, 'store', 'catalog/skills')
+  const actual = 'catalog/outline/SKILL.md'
+  put(home, actual, markdown('outline'))
+  for (const [name, raw] of [['relative', '../../store/../outline'], ['absolute', home + '/store/../outline']] as const) {
+    symlinkSync(raw, join(home, '.codex/skills', name))
+  }
+  const first = scan({ home })
+  expect(first.issues).toEqual([])
+  expect(first.entries.map(e => e.resolved)).toEqual(['~/' + actual, '~/' + actual])
+  put(home, 'outline/SKILL.md', markdown('outline', 'unrelated'))
+  expect(diff(first, scan({ home })).changed).toBe(false)
+  put(home, actual, markdown('outline', 'new version'))
+  expect(diff(first, scan({ home })).modified.map(m => m.fields)).toEqual([['sha256'], ['sha256']])
+  expect(calls.files).not.toContain(join(home, 'outline/SKILL.md'))
+})
+
+test('never skips private, missing or non-directory components before parent steps', () => {
+  const base = join(home, '.codex/skills')
+  mkdirSync(base, { recursive: true })
+  put(home, 'outline/SKILL.md', markdown('outline'))
+  put(home, 'ordinary', 'file')
+  for (const [name, target] of Object.entries({
+    private: '../../.ssh/../outline', gone: '../../gone/../outline', file: '../../ordinary/../outline',
+    outside: '../../../' + home.split('/').at(-1) + '/outline',
+  })) symlinkSync(target, join(base, name))
+  const result = scan({ home })
+  expect(result.summary.clients.codex.readable).toBe(0)
+  expect(result.issues.map(i => i.code).sort()).toEqual(['BROKEN_LINK', 'OUTSIDE', 'OUTSIDE', 'UNREADABLE'])
+  expect(calls.probes).not.toContain(join(home, '.ssh'))
+  expect(calls.files).not.toContain(join(home, 'outline/SKILL.md'))
+})
+
+test('a home alias still accepts its own absolute skill links after a parent step', () => {
+  const alias = join(dir.root, 'alias')
+  symlinkSync(home, alias)
+  mkdirSync(join(dir.root, 'work'))
+  mkdirSync(join(home, 'work'))
+  mkdirSync(join(home, '.codex/skills'), { recursive: true })
+  put(home, 'catalog/outline/SKILL.md', markdown('outline'))
+  symlinkSync(join(alias, 'catalog/outline'), join(home, '.codex/skills/outline'))
+  const direct = scan({ home: alias })
+  expect(direct.summary.clients.codex.readable).toBe(1)
+  expect(scan({ home: dir.root + '/work/../alias' })).toEqual(direct)
+  expect(scan({ home: alias + '/work/..' })).toEqual(direct)
+})
+
+test('an explicit home or manifest uses the real parent of a linked directory', () => {
+  mkdirSync(join(home, 'catalog/skills'), { recursive: true })
+  link(home, 'store', 'catalog/skills')
+  put(home, 'catalog/outline/.codex/skills/actual/SKILL.md', markdown('actual'))
+  put(home, 'outline/.codex/skills/unrelated/SKILL.md', markdown('unrelated'))
+  const raw = home + '/store/../outline'
+  expect(scan({ home: raw }).entries.map(e => e.name)).toEqual(['actual'])
+  symlinkSync(join(home, 'outline/catalog'), join(home, 'catalog/outline/.codex/skills/foreign'))
+  put(home, 'catalog/outline/catalog/SKILL.md', markdown('unrelated'))
+  expect(scan({ home: raw }).issues).toMatchObject([{ code: 'OUTSIDE', name: 'foreign' }])
+  put(home, 'outline/SKILL.md', markdown('outline', 'unrelated'))
+  put(home, 'catalog/outline/SKILL.md', markdown('outline', 'real'))
+  put(home, '.gemini/config/skills.json', { entries: [{ path: '~/store/../outline' }] })
+  const before = scan({ home })
+  expect(before.entries).toMatchObject([{ client: 'antigravity', location: '~/catalog/outline/SKILL.md' }])
+  put(home, 'catalog/outline/SKILL.md', markdown('outline', 'updated'))
+  expect(diff(before, scan({ home })).modified.map(m => m.fields)).toEqual([['sha256']])
+  put(home, '.gemini/config/skills.json', { entries: [{ path: '~/.ssh/../outline' }] })
+  expect(scan({ home }).issues.map(i => i.code)).toEqual(['OUTSIDE'])
+  expect(calls.probes).not.toContain(join(home, '.ssh'))
+})
 
 test('checks command file and directory link destinations before opening or enumerating them', () => {
   const forbidden = [

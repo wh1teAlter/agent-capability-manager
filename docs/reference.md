@@ -1,5 +1,7 @@
 # ACM 采集范围与接口
 
+ACM 直接检查客户端用户目录。单独安装一个客户端就可以使用全部五个命令。Magpie 库和 Orca 名册都是可选来源。缺少库清单时，`sources` 中对应状态为 `absent`，登记数为 0，无法比较预期分发目标。存在但读不出的清单会报告采集失败。客户端文件若仍链接到已删除的库，ACM 会像对待其他失效链接一样报告问题。
+
 一个入口是一条证据。`summary.registry` 统计 Magpie 登记和目标，`summary.clients` 按客户端和技能名称去重。v1 字段 `routed` 表示“经索引可读”，`direct` 表示“其他可读”，包括直连、共享、系统目录和清单直引。两者可能重叠，`readable` 是去重后的可读技能数。例如，[Magpie v0.1.7431](https://github.com/yetone/magpie/blob/v0.1.7431/docs/subsystems/library.md#L40) 向 Antigravity 分发技能副本，而 [Antigravity 个人清单](https://antigravity.google/docs/customization-discovery/?tab=cli) 可以引用 Claude Code 目录中的索引。由该索引读到的正文计入 `routed`，不能据此推断原生路由支持、模型调用或 MCP 权限。`runtimeVerified` 始终为 `false`。
 
 **Bot 权限需要单独核实。** `summary.orca.bots` 统计本机登记的 Bot，`roleSkills` 统计各 Bot 下确认存在的岗位技能入口。同一技能分给两个 Bot 会计两次。缺少对应目录证据时返回 `null`。默认 Agent 和客户端原生 MCP 配置都无法证明 Bot 的权限。当前扫描的 `host`、`inherited`、`own`、`hostEnabled` 均为 `null`，代表未核实。即使 `list --client orca --kind mcp` 返回 0 条记录，也不能据此判断 Bot 没有工具。
@@ -16,6 +18,8 @@
 `entries[].via` 标识来源。`library` 和 `backend` 表示登记，`native` 是客户端 MCP 配置，`bot` 是本地 Bot 名册，`role` 是岗位技能入口。`direct`、`shared`、`system`、`manifest` 是不同的技能入口。`router` 是索引，`route` 是其目标，`shortcut` 是快捷包装文件，`command` 是独立命令。
 
 [Magpie 本机停用](https://github.com/yetone/magpie/blob/v0.1.7431/internal/library/skills.go#L124-L139)保留登记目标。技能的 `offHere: true` 在库条目中显示为 `disabled`，该技能不再要求本机分发。仍可单独查看客户端上已存在的文件。重新开启后，ACM 依据对应技能来源判断是否缺少分发。其他服务的 MCP 配置错误不会抹去技能诊断。
+
+撤回 Magpie 库清单后，若客户端入口仍指向 `~/.config/magpie/skill-router/<客户端>/`，ACM 可继续识别自定义名称的索引。若把索引和快捷包装单独复制到客户端目录，移除清单后它们可能被当作普通技能。此时入口可读不能证明隐藏的技能正文仍在。
 
 路由需要启用的索引完整列出目标且正文可读。支持紧接中文的普通 Markdown 行内链接、反引号路径及独立路径，包含家目录内的绝对路径、`~/` 和相对引用。相对路径以索引或包装文件所在的入口目录为基准。ACM 核对逻辑入口、只解析客户端技能根后的 Magpie 写法和实际隐藏目录，跳过 URL、查询串、片段及无关目录。未列出的正文标为 `unlisted`。没有隐藏链接、直接写库路径的回退形式不在支持范围。
 
@@ -48,6 +52,10 @@ Claude 命令软链的每一跳都要留在家目录内的 `commands` 目录树�
 每条服务应有且只有一个非空字符串类型的传输入口。Streamable HTTP 在当前扫描中统一记为 `http`。缺少必填字段、冲突或已支持开关类型错误时，保留位置并标记 `invalid` 和 `BAD_CONFIG`，不计入原生 MCP 配置数。只核对静态字段，不展开变量、解析认证或尝试连接。`diff` 能识别传输类型和启停变化。只改同类命令或地址不会产生差异，ACM 不保存它们的值或指纹。
 
 ## 机器接口与退出码
+
+`--home` 和 `--no-orca` 是本次扫描选项。`--snapshot` 和 `diff before.json after.json` 不触发扫描，搭配这些选项会返回用法错误。`diff before.json --no-orca` 仍会比较旧快照中已有的 Bot 记录。分享报告前检查原始数据，不能用跳过扫描的选项代替脱敏。
+
+v1 沿用入口名称统计，同一正文可能有多个名称。若客户端别名的声明名与登记名相符且指向登记的同一文件，ACM 会识别为已分发。仅有相同指纹不足以证明是同一份文件。若库结构损坏，文本和 HTML 会提示登记信息不完整。缺失或未闭合的头部结束标记不能证明存在技能正文，纯文本指令仍可读取。
 
 JSON 模式下 stdout 只有一个 JSON 值，指定 `report -o` 时结果只写文件。输出含 `schemaVersion: 1`、`type` 与状态，致命输入错误使用 `type: "error"` 和固定的 `code`、`message`。快照和列表的 `sources` 逐项区分 `read`、`absent`、`disabled`、`unverified`、`failed`。数值统计为 0 时，请先核对来源状态。`issues` 按 `warning` 与 `error` 分级。`complete` 表示在本版静态检查范围内完成采集，仍可能有警告或未核实的权限。`empty` 表示无记录。`partial` 表示部分来源失败，`failed` 表示未能取得可用来源。
 

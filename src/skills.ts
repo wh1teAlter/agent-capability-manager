@@ -90,7 +90,14 @@ export class Skills {
       else for (const { entry } of aliases) {
         if (entry.client === 'codex' || entry.via === 'command') names.add(entry.name)
       }
-      const refs = doc.references.filter(r => names.has(r.name) && this.isRouterName(r.router))
+      // A valid custom index can outlive its optional library registration.
+      // This only selects candidates. finishRoutes still verifies the exact path.
+      const refs = doc.references.filter(r => names.has(r.name) && (this.isRouterName(r.router)
+        || aliases.some(({ entry, path }) => {
+          if (this.checkedRouters.has(entry.client + '/' + r.router)) return true
+          const file = this.reference(r.path, dirname(path))
+          return file && this.targets.has(entry.client + '/' + file)
+        })))
       if (!refs.length && !generated) continue
       this.nonBodies.add(doc)
       yield { aliases, refs }
@@ -115,12 +122,14 @@ export class Skills {
       const nativePaths = new Set(codex.flatMap(a => pathsFor(a.path)))
       for (const { entry: e, path } of aliases) {
         e.via = 'shortcut'
-        if (refs[0]) e.router = refs[0].router
         const paths = pathsFor(path)
         const shared = e.client === 'antigravity' && codex.length > 0
         const reader = shared ? 'codex' : e.client
         const matches = paths.filter(p => !shared || nativePaths.has(p)).map(p => this.targets.get(reader + '/' + p))
         const target = matches.find(t => t?.sha256)
+        const router = target?.router ?? matches.find(t => t?.router)?.router
+          ?? refs.find(r => this.isRouterName(r.router) || this.checkedRouters.has(reader + '/' + r.router))?.router
+        if (router) e.router = router
         const checked = refs.some(r => this.checkedRouters.has(reader + '/' + r.router))
         if (target) this.inv.deliveredBody(target, e.client)
         else if (paths.length && (matches.some(t => t?.state === 'inaccessible') || (!matches.some(Boolean) && !checked))) {

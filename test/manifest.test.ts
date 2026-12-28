@@ -29,6 +29,20 @@ function register(...names: string[]) {
 
 const undelivered = (s: Snapshot) => s.issues.filter(i => i.code === 'UNDELIVERED').map(i => i.name)
 
+test('parent references agree when the manifest directory itself is a link', () => {
+  put(home, 'custom/store/config/skills.json', {})
+  link(home, '.gemini/config', 'custom/store/config')
+  put(home, '.gemini/outline/SKILL.md', markdown('outline', 'unrelated'))
+  put(home, 'custom/store/outline/SKILL.md', markdown('outline', 'actual'))
+  for (const path of ['../outline', './../outline', '~/.gemini/config/../outline']) {
+    const s = read({ entries: [{ path }] })
+    expect(s.entries).toMatchObject([{ location: '~/custom/store/outline/SKILL.md' }])
+  }
+  const previous = scan({ home })
+  put(home, 'custom/store/outline/SKILL.md', markdown('outline', 'updated'))
+  expect(diff(previous, read({ entries: [{ path: '../outline' }] })).modified.map(m => m.fields)).toEqual([['sha256']])
+})
+
 test('a required SKILL.md failure is local to that declaration, including repeated references', () => {
   register('alpha', 'bravo')
   const entry = { path: '~/team/alpha/SKILL.md' }
@@ -55,6 +69,20 @@ test('a required SKILL.md failure is local to that declaration, including repeat
   expect(excluded.status).toBe('complete')
   expect(undelivered(excluded)).toEqual(['alpha', 'bravo'])
   expect(undelivered(read({ entries: [{ path: '~/team/magpie-skills/SKILL.md' }] }))).toEqual([])
+})
+
+test('a missing parent step preserves the named skill, exclusions and other delivery warnings', () => {
+  register('alpha', 'bravo')
+  const entries = [{ path: '~/missing/../team/alpha/SKILL.md' }]
+  const failed = read({ entries })
+  expect(failed.status).toBe('partial')
+  expect(doctor(failed, { name: 'alpha' }).issues).toMatchObject([{ code: 'MANIFEST_MISSING' }])
+  expect(undelivered(failed)).toEqual(['bravo'])
+  expect(read({ entries: [{ path: '~/missing/../team/alpha/./SKILL.md' }] })).toEqual(failed)
+  const excluded = read({ entries, exclude: ['alpha'] })
+  expect(excluded.status).toBe('complete')
+  expect(undelivered(excluded)).toEqual(['alpha', 'bravo'])
+  expect(undelivered(read({ entries: [{ path: '~/missing/../team/magpie-skills/SKILL.md' }] }))).toEqual([])
 })
 
 test('unavailable collections respect the selected intersection and preserve distinct failure origins', () => {
@@ -105,6 +133,7 @@ test('inheritance constraints apply to the union, not as individual requests at 
 
 test('failed references expose positions without echoing rejected paths or unsafe names', () => {
   const bad = ['~/api-key-' + marker + '/SKILL.md', 'https://bad.invalid/?q=' + marker,
+    ...['.ssh', '.codex/memories', '.orca/bots', '..'].map(dir => '~/missing/../' + dir + '/' + marker + '/SKILL.md'),
     join(dir.root, marker, 'SKILL.md'), '~/.ssh/' + marker + '/SKILL.md', '~/broken\n' + marker]
   const s = read({
     entries: [...bad.map(path => ({ path })), null, { path: 'skills', include_only: ['../' + marker] }],

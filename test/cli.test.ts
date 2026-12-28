@@ -35,6 +35,35 @@ function runWith(env: Record<string, string>, exit: number, ...args: string[]) {
   return result
 }
 
+test('help uses private no-overwrite output options for all saved examples', () => {
+  const help = ['--help', 'scan', 'report'].map(part =>
+    run(0, ...(part === '--help' ? [part] : [part, '--help'])).stdout).join('\n')
+  expect(help).not.toMatch(/^\s*acm .*\s>\s/m)
+  expect(help).toContain('scan --save before.json')
+  expect(help).toContain('report --snapshot before.json -o before.html')
+})
+
+test('partial registry counts are distinguished from a healthy empty library', () => {
+  const home = join(dir.root, 'library-only')
+  for (const [skills, rc] of [[[], 0], ['bad structure', 3], [[{ name: 'draft', agents: 'codex' }], 3]] as const) {
+    put(home, '.config/magpie/library.json', { skills })
+    for (const command of ['scan', 'report']) {
+      expect(run(rc, command, '--home', home).stdout.includes('登记信息不完整')).toBe(rc === 3)
+    }
+  }
+})
+
+test('no-orca cannot silently imply that saved snapshots have been redacted', () => {
+  const { home } = dir
+  put(home, '.orca/bots/local/bot.json', { name: 'Local Reviewer', agent: 'codex' })
+  json(0, 'scan', '--home', home, '--save', 'bots.json')
+  for (const action of ['list', 'doctor', 'report']) {
+    expect(json(2, action, '--snapshot', 'bots.json', '--no-orca').code).toBe('OPTIONS')
+  }
+  expect(json(2, 'diff', 'bots.json', 'bots.json', '--no-orca').code).toBe('OPTIONS')
+  expect(json(1, 'diff', 'bots.json', '--home', home, '--no-orca').removed[0].name).toBe('Local Reviewer')
+})
+
 test('YAML debug environment cannot write ahead of JSON, HTML or explicit file output', () => {
   const { home, root } = dir
   const canary = '<em>' + marker + '</em>'
@@ -53,6 +82,33 @@ test('YAML debug environment cannot write ahead of JSON, HTML or explicit file o
     expect(saved.stderr + saved.stdout).toBe('')
     expect(readFileSync(join(root, key + '.html'), 'utf8')).toBe(normal)
   }
+})
+
+test('a single native client supports all five commands without a manager or team files', () => {
+  const home = join(dir.root, 'native')
+  put(home, '.codex/config.toml', '[mcp_servers.local]\ncommand = "never-run"')
+  const path = '.codex/skills/outline/SKILL.md'
+  put(home, path, 'Make an outline.')
+  const s = json(0, 'scan', '--home', home, '--save', 'native.json')
+  expect(s.status).toBe('complete')
+  expect(s.sources).toContainEqual(expect.objectContaining({ client: 'magpie', status: 'absent' }))
+  expect(s.summary.clients.codex).toMatchObject({ readable: 1, mcp: 1 })
+  expect(run(0, 'scan', '--home', home).stdout).not.toMatch(/Magpie|登记目标/)
+  expect(json(0, 'list', '--home', home, '--kind', 'skill').entries)
+    .toMatchObject([{ name: 'outline', client: 'codex', via: 'direct', state: 'readable' }])
+  expect(json(0, 'doctor', '--home', home).count).toBe(0)
+  expect(run(0, 'doctor', '--home', home).stdout).not.toMatch(/magpie|Orca|absent/i)
+  expect(run(0, 'doctor', '--home', home, '--client', 'magpie').stdout).toContain('absent  magpie')
+  const html = run(0, 'report', '--snapshot', 'native.json').stdout
+  expect(html).toContain('Codex 可读技能<b>1</b>')
+  expect(html).not.toContain('登记目标')
+  put(home, path, 'Revised instructions.')
+  expect(json(1, 'diff', 'native.json', '--home', home, '--client', 'codex').modified)
+    .toMatchObject([{ fields: ['sha256'] }])
+
+  put(home, '.config/magpie/library.json', '{')
+  expect(run(3, 'scan', '--home', home).stdout).toContain('Magpie 清单读取失败')
+  expect(json(3, 'list', '--home', home, '--client', 'codex').count).toBe(2)
 })
 
 test('diff separates Claude shortcuts and routes from Magpie registrations across saved scans', () => {
@@ -304,6 +360,8 @@ test('text and HTML explain indexed files using only the manifest and logical so
   const manifest = '.gemini/config/skills.json'
   for (const output of [run(0, 'scan', '--home', home).stdout, report(scan({ home }))]) {
     expect(output).toContain('本机静态盘点')
+    expect(output).toContain('Magpie 登记')
+    expect(output).toContain('技能登记目标')
     expect(output).toContain('其他可读')
     expect(output).toContain('经索引可读')
     expect(output).toContain('Antigravity 通过清单引用了 Claude Code 目录中的技能索引。')

@@ -1,6 +1,7 @@
 import { parseDocument } from 'yaml'
 import { basename } from 'node:path'
-import { decode, Fault, Home, label, safeName, sha256 } from './files.js'
+import { decode, Fault, label, safeName, sha256 } from './files.js'
+import type { Inventory } from './inventory.js'
 import type { Entry } from './model.js'
 
 interface Reference {
@@ -57,11 +58,16 @@ function inspect(data: Buffer, file: string): Document {
   const doc: Document = { file, sha256: sha256(data), references: [], invalidMetadata: false }
   let body = text
   const front = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m
-  if (/^---[ \t]*\r?\n/.test(text)) {
-    const match = front.exec(text.slice(0, 32 * 1024))
-    body = match ? text.slice(match[0].length) : ''
-    if (!match) doc.invalidMetadata = true
-    else {
+  if (/^---[ \t]*(?:\r?\n|$)/.test(text)) {
+    const limit = 32 * 1024
+    // One extra character prevents a truncated delimiter from matching end of input.
+    const match = front.exec(text.slice(0, limit + 1))
+    if (!match || Buffer.byteLength(match[0]) > limit) {
+      if (basename(file) === 'SKILL.md') throw new Fault('BAD_BODY')
+      doc.invalidMetadata = true
+      body = ''
+    } else {
+      body = text.slice(match[0].length)
       if (!body.trim() && basename(file) === 'SKILL.md') throw new Fault('BAD_BODY')
       try {
         const yaml = parseDocument(match[1]!, { schema: 'failsafe', logLevel: 'silent' })
@@ -78,19 +84,20 @@ function inspect(data: Buffer, file: string): Document {
 export class Markdown {
   private readonly cache = new Map<string, Document>()
 
-  constructor(private readonly home: Home) {}
+  constructor(private readonly inv: Inventory) {}
 
   read(path: string, entry: Entry, command = false): Document {
-    const file = this.home.locate(path, command ? 'command' : undefined)
+    const file = this.inv.home.locate(path, command ? 'command' : undefined)
     if (!command && basename(file.relative) !== 'SKILL.md') throw new Fault('OUTSIDE')
     if (file.linked) entry.resolved = label(file.relative)
     let doc = this.cache.get(file.path)
     if (!doc) {
-      doc = inspect(this.home.read(file, command ? '*.md' : 'SKILL.md'), file.relative)
+      doc = inspect(this.inv.home.read(file, command ? '*.md' : 'SKILL.md'), file.relative)
       this.cache.set(file.path, doc)
     }
     entry.sha256 = doc.sha256
     if (doc.declaredName && doc.declaredName !== entry.name) entry.declaredName = doc.declaredName
+    this.inv.recordBody(entry, file)
     return doc
   }
 }
