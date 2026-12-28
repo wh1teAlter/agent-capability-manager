@@ -10,21 +10,29 @@ ACM 是只读命令行工具。它直接检查客户端的用户级文件，能�
 
 ## 快速开始
 
-需要 Node.js 24 或更新版本。从 [GitHub Releases](https://github.com/wh1teAlter/agent-capability-manager/releases) 下载同一版本的 tgz 和 `SHA256SUMS`。安装包已包含运行依赖，支持离线安装。
+需要 **Node.js 24 或更新版本**。推荐用 npm 或 pnpm 全局安装，任选一种即可。
 
-在下载目录运行以下命令。示例使用独立的安装目录，无需管理员权限。
+使用 npm
 
 ```sh
-prefix="$HOME/.local/acm/2.0.0"
-shasum -a 256 -c SHA256SUMS &&
-  npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund ./agent-capability-manager-2.0.0.tgz &&
-  export PATH="$prefix/node_modules/.bin:$PATH"
+npm install -g agent-capability-manager
+```
+
+使用 pnpm
+
+```sh
+pnpm add -g agent-capability-manager
+```
+
+安装后用 `acm` 检查版本、查看清单并诊断问题。
+
+```sh
 acm --version
 acm scan
 acm doctor
 ```
 
-`PATH` 只在当前终端生效。也可直接运行 `"$prefix/node_modules/.bin/acm"`。`doctor` 有诊断时返回 1，请阅读具体条目。想核对哪些默认位置没有找到文件，可用 `acm doctor --client codex` 或查看完整报告。
+`doctor` 有诊断时返回 1，请阅读具体条目。想核对哪些默认位置没有找到文件，可用 `acm doctor --client codex` 或查看完整报告。
 
 ## 跟踪一次能力变化
 
@@ -80,11 +88,30 @@ acm report -o inventory.html
 - 正文指纹只覆盖 `SKILL.md` 自身。附件、引用关系或同类 MCP 地址发生变化时，快照可能相同。
 - 保存操作只创建新文件。快照和报告可能包含个人名称、相对路径和指纹，分享前请自行核对。默认不要提交这些文件。
 
-更多内容见[采集范围、快照与 ESM 接口](docs/reference.md)。也可运行 `acm <命令> --help`。
+更多内容见[采集范围、快照与 ESM 接口](https://github.com/wh1teAlter/agent-capability-manager/blob/main/docs/reference.md)。也可运行 `acm <命令> --help`。
 
 ## 升级和卸载
 
-把新版装进新的版本目录，运行 `--version` 和 `scan` 后再切换 PATH。需要回退时重新使用旧目录。只在专用前缀卸载对应版本，保留自行保存的快照和报告。
+使用安装时的包管理器。升级后运行 `acm --version` 核对版本。卸载会保留自行保存的快照和报告。
+
+| 包管理器 | 升级 | 卸载 |
+|---|---|---|
+| npm | `npm install -g agent-capability-manager@latest` | `npm uninstall -g agent-capability-manager` |
+| pnpm | `pnpm add -g agent-capability-manager@latest` | `pnpm remove -g agent-capability-manager` |
+
+## 离线安装
+
+从 [GitHub Releases](https://github.com/wh1teAlter/agent-capability-manager/releases) 下载同一版本的 `.tgz` 和 `SHA256SUMS`。安装包已包含运行依赖。以下以 2.0.0 为例，在下载目录校验并安装到独立目录。
+
+```sh
+prefix="$HOME/.local/acm/2.0.0"
+shasum -a 256 -c SHA256SUMS &&
+  npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund ./agent-capability-manager-2.0.0.tgz &&
+  export PATH="$prefix/node_modules/.bin:$PATH"
+acm --version
+```
+
+这里的 `PATH` 只在当前终端生效。也可直接运行 `"$prefix/node_modules/.bin/acm"`。切换到全局安装时，请移除旧的 `PATH` 设置。卸载这个离线版本可运行以下命令。
 
 ```sh
 npm uninstall --prefix "$HOME/.local/acm/2.0.0" --offline --ignore-scripts --no-audit --no-fund agent-capability-manager
@@ -99,7 +126,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm check
 node dist/cli.js scan
 pnpm test:pack
-npm pack --ignore-scripts
+npm pack
 ```
 
-`pnpm check` 执行类型检查、构建和合成测试。`pnpm test:pack` 在空目录离线安装，核对五个命令、ESM 和 TypeScript 声明。仓库公开，分发采用 GitHub Release，`private: true` 用于防止误发 npm。第三方软件声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+`pnpm check` 执行类型检查、构建和合成测试。`pnpm test:pack` 在隔离目录离线验证 npm 和 pnpm 全局安装、五个命令、ESM 和 TypeScript 声明。`npm pack` 自动构建并生成安装包。第三方软件声明见 [THIRD_PARTY_NOTICES.md](https://github.com/wh1teAlter/agent-capability-manager/blob/main/THIRD_PARTY_NOTICES.md)。

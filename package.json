@@ -1,16 +1,23 @@
 {
   "name": "agent-capability-manager",
-  "version": "2.0.0",
-  "private": true,
+  "version": "2.0.1",
   "description": "Read-only local inventory and diagnostics for agent skills, MCP configuration and Orca bots",
   "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wh1teAlter/agent-capability-manager.git"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "packageManager": "pnpm@12.11.2",
   "bin": {
-    "acm": "./dist/cli.js"
+    "acm": "dist/cli.js"
   },
   "exports": {
     ".": {
@@ -27,6 +34,8 @@
   ],
   "scripts": {
     "build": "tsdown",
+    "prepack": "pnpm build",
+    "prepublishOnly": "pnpm check && node test/pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "pnpm build && vitest run",
     "test:pack": "pnpm build && node test/pack.mjs",

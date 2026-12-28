@@ -31,7 +31,23 @@ try {
   assert.ok(pkg.files.every(f => /^(dist\/[^/]+\.([t]s|js)|package\.json|README\.md|docs\/reference\.md|THIRD_PARTY_NOTICES\.md)$/.test(f.path)))
   assert.ok(pkg.files.some(f => f.path === 'docs/reference.md'))
   const archive = join(root, pkg.filename)
-  run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive])
+  const flags = ['--offline', '--ignore-scripts']
+  const npmGlobal = join(root, 'npm-global')
+  run('npm', ['install', '-g', '--prefix', npmGlobal, ...flags, '--no-audit', '--no-fund', archive])
+  const pnpmHome = join(root, 'pnpm')
+  const pnpmBin = join(pnpmHome, 'bin')
+  mkdirSync(pnpmBin, { recursive: true })
+  run('pnpm', ['add', '-g', ...flags, archive], prefix, {
+    PNPM_HOME: pnpmHome, PATH: `${pnpmBin}:${env.PATH}`,
+  })
+  for (const dir of [join(npmGlobal, 'bin'), pnpmBin]) {
+    const acm = join(dir, 'acm')
+    assert.equal(run(acm, ['--version']).trim(), pkg.version)
+    assert.equal(JSON.parse(run(acm, ['scan', '--home', home, '--json'])).status, 'empty')
+  }
+  run('npm', ['install', '--prefix', prefix, ...flags, '--no-audit', '--no-fund', archive])
+  const manifest = JSON.parse(readFileSync(join(prefix, 'node_modules', pkg.name, 'package.json'), 'utf8'))
+  assert.ok(!manifest.private, 'The package must be publishable to npm')
   const bin = join(prefix, 'node_modules/.bin/acm')
   assert.equal(run(bin, ['--version']).trim(), pkg.version)
   const command = (...args) => JSON.parse(run(bin, [...args, '--json']))
@@ -88,7 +104,7 @@ assert.equal(diff(old, now, { client: 'claude' }).added[0].name, 'added')`)
   run(process.execPath, [...guard, 'client.mjs', home])
   const sha = createHash('sha256').update(readFileSync(archive)).digest('hex')
   console.log(`${process.version} OK · ${pkg.filename} · ${pkg.size} bytes · sha256 ${sha}`)
-  console.log('Offline empty-prefix install, external bin × 5, ESM import and TypeScript declarations passed.')
+  console.log('Offline npm and pnpm global installs, npm local install, five commands, ESM and TypeScript declarations passed.')
   console.log('No child, network or write access needed by the five commands or ESM. YAML output clean.')
 } finally {
   clean()
