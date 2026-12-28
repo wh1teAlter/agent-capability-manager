@@ -18,7 +18,7 @@ export function put(home: string, file: string, value: unknown) {
 export function link(home: string, from: string, to: string) {
   const target = join(home, from)
   mkdirSync(dirname(target), { recursive: true })
-  symlinkSync(relative(dirname(target), join(home, to)), target)
+  symlinkSync(relative(dirname(target), join(home, to)) || '.', target)
 }
 
 export const markdown = (name: string, body = 'Sample instructions') =>
